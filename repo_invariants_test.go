@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -14,8 +15,9 @@ import (
 )
 
 type mygoConfig struct {
-	Out     string `json:"out"`
-	Updates struct {
+	Out              string   `json:"out"`
+	ResourcesExclude []string `json:"resourcesExclude"`
+	Updates          struct {
 		URL    string `json:"url"`
 		Deltas int    `json:"deltas"`
 		S3     struct {
@@ -316,4 +318,66 @@ func TestNoCommittedAgentSkillTooling(t *testing.T) {
 			t.Errorf("forbidden local agent tooling artifact in repo: %s", p)
 		}
 	}
+}
+
+func TestDesignIconsExcludedFromAppResources(t *testing.T) {
+	raw, err := os.ReadFile("mygo.json")
+	if err != nil {
+		t.Fatalf("read mygo.json: %v", err)
+	}
+	var cfg mygoConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatalf("parse mygo.json: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join("resources", "icon.png")); err != nil {
+		t.Fatalf("compile-time app icon resources/icon.png missing: %v", err)
+	}
+	entries, err := os.ReadDir("resources")
+	if err != nil {
+		t.Fatalf("read resources dir: %v", err)
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || strings.HasPrefix(name, ".") {
+			continue
+		}
+		if !strings.EqualFold(filepath.Ext(name), ".svg") && !strings.EqualFold(name, "icon.png") {
+			continue
+		}
+		excluded := false
+		for _, pat := range cfg.ResourcesExclude {
+			if matchResourcePattern(pat, name) {
+				excluded = true
+				break
+			}
+		}
+		if !excluded {
+			t.Errorf("resources/%s is not excluded by mygo.json resourcesExclude (%v) and will ship next to MyDouyin.exe", name, cfg.ResourcesExclude)
+		}
+	}
+}
+
+func matchResourcePattern(pattern, name string) bool {
+	return matchResourceSegments(strings.Split(pattern, "/"), strings.Split(name, "/"))
+}
+
+func matchResourceSegments(pattern, name []string) bool {
+	for len(pattern) > 0 {
+		if pattern[0] == "**" {
+			for i := range len(name) + 1 {
+				if matchResourceSegments(pattern[1:], name[i:]) {
+					return true
+				}
+			}
+			return false
+		}
+		if len(name) == 0 {
+			return false
+		}
+		if ok, _ := path.Match(pattern[0], name[0]); !ok {
+			return false
+		}
+		pattern, name = pattern[1:], name[1:]
+	}
+	return len(name) == 0
 }
